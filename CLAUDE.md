@@ -113,6 +113,15 @@ RSS feeds only retain ~1–2 days of articles. A daily fetch job accumulates art
 - **Sleep/wake:** No scheduled `pmset` wake is needed. The self-hosted runner holds a persistent connection and wake-on-network (`pmset womp 1`, on AC) brings the Mac out of sleep so jobs get picked up without a scheduled wake — though pickup is not always immediate: run `31848809059` sat 12 min until the Mac's own `rtc/Maintenance` DarkWake, which is how it ended up starting *inside* a DarkWake window.
 - **Sleep lock covers the whole job.** The first step backgrounds `caffeinate -s -t 5400` (PreventSystemSleep) and records its PID in `$GITHUB_ENV`; a final `if: always()` step kills it after spawning a 120 s grace lock (`caffeinate -s -t 120`) — the automatic Post-step cleanup and the runner's final result upload run *after* the release step, and auth-check run `38759250425` passed every step but lost communication when the Mac re-slept during post cleanup. Every step must be covered, not just the pipeline: `caffeinate -s` was originally on the `Run pipeline` step alone, and run `31848809059` was killed 20 s into the *article fetch* — macOS entered forced "Maintenance Sleep", the network stack suspended (surfacing as bogus Yahoo read-timeouts), and GitHub cancelled the job with *"self-hosted runner lost communication with the server"*. `caffeinate -i` (idle-only) does **not** override Maintenance Sleep. The `-t 5400` timeout is a backstop so the lock self-expires if the job dies before the release step. A previous `scripts/update-pmset.sh` LaunchDaemon that set a Tue/Fri wake was removed as redundant.
 
+### Runner Health Alarm (daily)
+
+The runner listener exits **permanently** on non-retriable broker errors (e.g. `TaskAgentSessionExpiredException` / "runner registration has been deleted" after a long sleep) — it exits with code 0, so without `KeepAlive` launchd never restarts it. This failed silently for 3 weeks in Nov–Dec 2026, losing the Nov 28 and Dec 5 digests to GitHub's 24h queue auto-cancel. Note: the "registration deleted" message can be spurious — if the runner still shows in `gh api repos/{owner}/{repo}/actions/runners`, a plain kickstart reconnects without re-configuring.
+
+Two defenses:
+
+- **`KeepAlive` in the runner plist** (`~/Library/LaunchAgents/actions.runner.*.plist`, with `ThrottleInterval` 60) — launchd restarts the listener whenever it dies. `./svc.sh stop` still works (it unloads the job). Note: `./svc.sh install` regenerates the plist, so re-add `KeepAlive` after any reinstall.
+- **`.github/workflows/runner-health.yml`** — GitHub-hosted daily check (03:00 UTC) that fails loudly (→ Actions failure email) if any run has sat queued >2h. Catches every cause, including the Mac being off. The failure's job summary contains the recovery steps.
+
 ### Self-Hosted Runner Setup
 
 1. Go to repo **Settings > Actions > Runners > New self-hosted runner**

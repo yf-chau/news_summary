@@ -1,0 +1,56 @@
+name: Runner Health
+
+# Alarm for silent self-hosted runner failures. Runs on GitHub-hosted
+# infrastructure so it works even when the runner Mac is dead/offline.
+# If any run has been stuck in the queue for >2h, this job fails, which
+# triggers a GitHub Actions failure email (Settings > Notifications > Actions).
+#
+# Background: the runner listener exits permanently (code 0, no launchd
+# restart) on non-retriable broker errors. In Nov–Dec 2026 this went
+# unnoticed for 3 weeks and two weekly digests were lost to GitHub's 24h
+# queue auto-cancel. The plist now has KeepAlive as the primary fix; this
+# workflow is the backstop that makes any remaining failure mode loud.
+
+on:
+  schedule:
+    # Daily 03:00 UTC (11:00 HKT) — ~4h after the Saturday digest queues
+    # (Fri 22:48 UTC), so a stuck digest alerts the same morning.
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+
+jobs:
+  check-stuck-runs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if any run is queued for over 2 hours
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          stuck=$(gh api "repos/${{ github.repository }}/actions/runs?status=queued&per_page=50" \
+            --jq '[.workflow_runs[]
+                   | select((now - (.created_at | fromdateiso8601)) > 7200)
+                   | {name, id, created_at, url: .html_url}]')
+
+          count=$(echo "$stuck" | jq 'length')
+          if [ "$count" -eq 0 ]; then
+            echo "No stuck runs — runner is picking up jobs normally."
+            exit 0
+          fi
+
+          {
+            echo "## :rotating_light: $count run(s) stuck in queue >2h — self-hosted runner is not picking up jobs"
+            echo ""
+            echo "$stuck" | jq -r '.[] | "- [\(.name) run \(.id)](\(.url)) — queued since \(.created_at)"'
+            echo ""
+            echo "**Fix on the runner Mac:**"
+            echo '1. Check the listener: `ps aux | grep Runner.Listener`'
+            echo '2. If dead: `launchctl kickstart -k gui/$(id -u)/actions.runner.yf-chau-news_summary.runner-1`'
+            echo '3. If it dies again, check the newest `~/actions-runner/_diag/Runner_*.log`; a persistent'
+            echo '   "runner registration has been deleted" error means re-configure with `config.sh remove` + a new token.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "::error::$count run(s) stuck in queue >2h — self-hosted runner appears down"
+          exit 1
