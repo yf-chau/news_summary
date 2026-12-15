@@ -124,25 +124,29 @@ Two defenses:
 
 ### Self-Hosted Runner Setup
 
+The runner lives at `~/runners/news_summary` (all self-hosted runners on this Mac sit under `~/runners/`, one subfolder per product, with each product's `.env` flat in `~/runners/`).
+
 1. Go to repo **Settings > Actions > Runners > New self-hosted runner**
-2. Select **macOS / ARM64**, follow the download & config instructions
-3. Install as a persistent service: `./svc.sh install && ./svc.sh start`
+2. Select **macOS / ARM64**, follow the download & config instructions (install into `~/runners/news_summary`)
+3. Install as a persistent service: `./svc.sh install && ./svc.sh start` — then re-add `KeepAlive` to the plist (see Runner Health Alarm)
 4. The runner auto-starts on login/wake via `launchd`
+
+**Moving the runner directory:** `./svc.sh stop && ./svc.sh uninstall` first, move, then reinstall — the plist, `.service` and `runsvc.sh` bake in absolute paths. Gotcha: the runner's self-update replaces `bin` and `externals` with *absolute* symlinks to versioned dirs (`bin.N.N.N`), so after a move `./svc.sh install` fails with the misleading *"Must run from runner root or install is corrupt"* — repoint them (`ln -sfn bin.N.N.N bin`, relative, matching the version present). The registration (`.runner`, `.credentials`) is path-independent; no re-registration or new token needed.
 
 #### Substack `.env` for the Runner
 
 Substack auth env vars (`SUBSTACK_SID`, `SUBSTACK_URL`, `SUBSTACK_EN_URL`, etc.) are loaded from a local `.env` on the runner Mac, not from GitHub secrets.
 
-- **Source of truth:** `~/news_summary.env` (kept outside `~/Documents/` to avoid macOS TCC file-access blocks on the runner service)
-- **Repo `.env`** is a symlink → `~/news_summary.env` so the dev workflow uses the same file
-- **Runner workspace `.env`** at `~/actions-runner/_work/news_summary/news_summary/.env` is also a symlink → `~/news_summary.env`. Both workflows use `actions/checkout@v4` with `clean: false` so the symlink survives across runs.
-- **Cookie rotation:** edit `~/news_summary.env` (or the repo `.env` symlink — same file). No commit, no GitHub secret update needed.
+- **Source of truth:** `~/runners/news_summary.env` (kept outside `~/Documents/` to avoid macOS TCC file-access blocks on the runner service)
+- **Repo `.env`** is a symlink → `~/runners/news_summary.env` so the dev workflow uses the same file
+- **Runner workspace `.env`** at `~/runners/news_summary/_work/news_summary/news_summary/.env` is also a symlink → `~/runners/news_summary.env`. Both workflows use `actions/checkout@v4` with `clean: false` so the symlink survives across runs.
+- **Cookie rotation:** edit `~/runners/news_summary.env` (or the repo `.env` symlink — same file). No commit, no GitHub secret update needed.
 
 One-time runner-host setup:
 ```bash
-mv /path/to/repo/.env ~/news_summary.env
-ln -s ~/news_summary.env /path/to/repo/.env
-ln -s ~/news_summary.env ~/actions-runner/_work/news_summary/news_summary/.env
+mv /path/to/repo/.env ~/runners/news_summary.env
+ln -s ~/runners/news_summary.env /path/to/repo/.env
+ln -s ~/runners/news_summary.env ~/runners/news_summary/_work/news_summary/news_summary/.env
 ```
 
 ### GitHub Repository Secrets
@@ -155,7 +159,7 @@ The `SUBSTACK_SID` session cookie expires after ~90 days. There is no reliable w
 
 - **Preflight check** — `main.py` calls `substack_api.verify_auth()` before any Gemini API calls. If auth fails, the pipeline exits immediately with code 2 and a clear error message, avoiding wasted Gemini quota.
 - **`SubstackAuthError`** — Custom exception in `substack_api.py`, raised when both cookie and email/password auth fail.
-- **Mid-week auth check** — `.github/workflows/check-substack-auth.yml` runs Thursday (`cron: "48 10 * * 4"`, 10:48 UTC), ~36h before the Saturday digest, to verify the cookie is still valid. On failure, GitHub sends an email notification and writes to the job summary. To rotate the cookie, edit `~/news_summary.env` on the runner.
+- **Mid-week auth check** — `.github/workflows/check-substack-auth.yml` runs Thursday (`cron: "48 10 * * 4"`, 10:48 UTC), ~36h before the Saturday digest, to verify the cookie is still valid. On failure, GitHub sends an email notification and writes to the job summary. To rotate the cookie, edit `~/runners/news_summary.env` on the runner.
 - **Failure alerts** — Both the digest and auth-check workflows write actionable messages to `$GITHUB_STEP_SUMMARY` on failure. Ensure **Settings > Notifications > Actions** is enabled in the GitHub repo to receive email alerts.
 
 ## Common Pitfalls

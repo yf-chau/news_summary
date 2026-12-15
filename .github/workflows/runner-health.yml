@@ -48,7 +48,7 @@ jobs:
             echo "**Fix on the runner Mac:**"
             echo '1. Check the listener: `ps aux | grep Runner.Listener`'
             echo '2. If dead: `launchctl kickstart -k gui/$(id -u)/actions.runner.yf-chau-news_summary.runner-1`'
-            echo '3. If it dies again, check the newest `~/actions-runner/_diag/Runner_*.log`; a persistent'
+            echo '3. If it dies again, check the newest `~/runners/news_summary/_diag/Runner_*.log`; a persistent'
             echo '   "runner registration has been deleted" error means re-configure with `config.sh remove` + a new token.'
           } >> "$GITHUB_STEP_SUMMARY"
 
